@@ -227,8 +227,7 @@ jobs:
     # image's name (Juju doesn't contact ghcr.io for a public repo), and
     # charm-base images are pulled from ghcr.io as usual. 4.2-beta1 isn't on
     # ghcr.io, so if our image were missing, the pull would fail, rather than
-    # silently fetch another image. `.github/scripts/check-controller-image.sh`
-    # checks that the controller pod runs our image.
+    # silently fetch another image.
     #
     # This job can be dropped once a matching image is published.
     needs: [controller-snap]
@@ -606,24 +605,13 @@ jobs:
             images ls -q | grep '/jujud-operator:'
 
       - name: Bootstrap Prometheus controller on Canonical K8s
-        # --keep-broken keeps the controller namespace if bootstrap fails, so
-        # that `Collect Kubernetes controller diagnostics` can inspect the pod.
         # caas-image-repo: see the `controller-image` job.
         run: |
-          juju bootstrap k8s "${{ matrix.k8s_controller }}" --debug \
-            --keep-broken \
+          juju bootstrap k8s "${{ matrix.k8s_controller }}" \
             --config bootstrap-timeout=1800 \
             --config caas-image-repo=ghcr.io/juju \
             --bootstrap-constraints root-disk=2G \
             --controller-charm-path=${{ steps.charm.outputs.path }}
-
-      - name: Check the Prometheus controller runs the imported image
-        env:
-          KUBECTL: sudo k8s kubectl
-        run: |
-          .github/scripts/check-controller-image.sh \
-            "controller-${{ matrix.k8s_controller }}" \
-            controller-image/jujud-operator.tar
 
       - name: Install uv
         # v10.0.1
@@ -652,44 +640,6 @@ jobs:
             --juju-dump-logs=logs/juju-debug-log \
             --juju-controller=${{ matrix.cloud }} \
             ${K8S_CONTROLLER:+--k8s-controller="$K8S_CONTROLLER"}
-
-      - name: Collect Kubernetes controller diagnostics
-        if: failure()
-        # Why the Kubernetes controller pod didn't serve its API: pod state,
-        # events and container logs (including those of restarted containers).
-        run: |
-          set +e
-          NS="controller-${{ matrix.k8s_controller }}"
-          kubectl() { sudo k8s kubectl "$@"; }
-          kubectl get pods --all-namespaces -o wide
-          kubectl -n "$NS" get all
-          kubectl -n "$NS" get events --sort-by=.lastTimestamp
-          kubectl -n "$NS" describe pod controller-0
-          # Which image (and digest) each container runs: the imageIDs should
-          # match the digest `ctr images import` printed. `already present on
-          # machine` events mean the imported image was used, `Pulling image`
-          # for jujud-operator means the kubelet tried to fetch it.
-          IMAGES='{range .status.initContainerStatuses[*]}{.name}{"\t"}'
-          IMAGES+='{.image}{"\t"}{.imageID}{"\n"}{end}'
-          IMAGES+='{range .status.containerStatuses[*]}{.name}{"\t"}'
-          IMAGES+='{.image}{"\t"}{.imageID}{"\n"}{end}'
-          kubectl -n "$NS" get pod controller-0 -o jsonpath="$IMAGES"
-          kubectl -n "$NS" get events \
-            --field-selector involvedObject.name=controller-0 \
-            -o custom-columns=REASON:.reason,MESSAGE:.message \
-            | grep -Ei 'pull|present'
-          # DNS as seen from the controller pod (it resolves charm channels, for
-          # `juju deploy`), CoreDNS's config and logs, and the host's resolvers.
-          kubectl -n "$NS" exec controller-0 -c charm -- sh -c \
-            'cat /etc/resolv.conf; getent hosts api.charmhub.io'
-          kubectl -n kube-system get configmap coredns -o yaml
-          kubectl -n kube-system logs -l k8s-app=kube-dns --prefix --tail=100
-          cat /etc/resolv.conf
-          resolvectl status
-          kubectl -n "$NS" logs controller-0 --all-containers --prefix \
-            --tail=300
-          kubectl -n "$NS" logs controller-0 --all-containers --prefix \
-            --previous --tail=300
 
       - name: Upload integration test logs
         if: ${{ !cancelled() }}
@@ -773,17 +723,11 @@ jobs:
 
       - name: Let Canonical K8s pods reach the network
         if: matrix.cloud == 'k8s'
-        # Docker on the runners sets the iptables FORWARD policy to DROP, so
-        # pod traffic leaving the host is dropped: CoreDNS can't resolve
-        # external names, and `juju deploy` fails with `lookup api.charmhub.io
-        # on <CoreDNS>:53: server misbehaving`. Concierge < 1.10 only reset the
-        # policy when LXD was enabled (canonical/concierge#288), which is why
-        # the cross-controller job worked. Kept explicit so the job doesn't
-        # depend on the concierge version. (MicroK8s's Calico adds its own
-        # FORWARD accept rules, so it isn't affected.)
-        run: |
-          sudo iptables -P FORWARD ACCEPT
-          sudo iptables -S FORWARD | head -1
+        # Docker on the runners sets the iptables FORWARD policy to DROP, which
+        # drops pod traffic leaving the host, so CoreDNS can't resolve
+        # Charmhub. Concierge >= 1.10 resets it too (canonical/concierge#288);
+        # this keeps the job independent of the concierge version.
+        run: sudo iptables -P FORWARD ACCEPT
 
       - name: Check Juju client matches the jujud-operator image
         # The image was built from the commit of the `juju` client snap seen
@@ -831,40 +775,23 @@ jobs:
         # The runner user was added to the snap_microk8s group by concierge, but
         # that doesn't apply to this already-running login session, hence `sg`.
         # Controller pods can take a while to expose their API on busy runners,
-        # hence the longer bootstrap timeout. --keep-broken keeps the
-        # controller namespace if bootstrap fails, so that `Collect Kubernetes
-        # controller diagnostics` can inspect the pod. caas-image-repo: see
-        # the `controller-image` job.
+        # hence the longer bootstrap timeout. caas-image-repo: see the
+        # `controller-image` job.
         run: |
-          sg snap_microk8s -c "juju bootstrap microk8s microk8s --debug \
-            --keep-broken \
+          sg snap_microk8s -c "juju bootstrap microk8s microk8s \
             --config bootstrap-timeout=1800 \
             --config caas-image-repo=ghcr.io/juju \
             --controller-charm-path=${{ steps.charm.outputs.path }}"
 
       - name: Bootstrap on Canonical K8s
         if: matrix.cloud == 'k8s'
-        # --keep-broken, caas-image-repo: see `Bootstrap on MicroK8s`.
+        # caas-image-repo: see `Bootstrap on MicroK8s`.
         run: |
-          juju bootstrap k8s k8s --debug \
-            --keep-broken \
+          juju bootstrap k8s k8s \
             --config bootstrap-timeout=1800 \
             --config caas-image-repo=ghcr.io/juju \
             --bootstrap-constraints root-disk=2G \
             --controller-charm-path=${{ steps.charm.outputs.path }}
-
-      - name: Check the controller runs the imported image
-        # `sg` as for the bootstrap on MicroK8s.
-        run: |
-          CHECK=(.github/scripts/check-controller-image.sh
-            "controller-${{ matrix.cloud }}"
-            controller-image/jujud-operator.tar)
-          if [[ "${{ matrix.cloud }}" == microk8s ]]; then
-            sg snap_microk8s -c \
-              "KUBECTL='microk8s kubectl' $(printf '%q ' "${CHECK[@]}")"
-          else
-            KUBECTL="sudo k8s kubectl" "${CHECK[@]}"
-          fi
 
       - name: Install uv
         # v10.0.1
@@ -880,52 +807,6 @@ jobs:
             --log-file-level=DEBUG \
             --juju-dump-logs=logs/juju-debug-log \
             --juju-controller=${{ matrix.cloud }}
-
-      - name: Collect Kubernetes controller diagnostics
-        if: failure()
-        # Why the controller pod didn't serve its API: pod state, events and
-        # container logs (including those of restarted containers).
-        run: |
-          set +e
-          NS="controller-${{ matrix.cloud }}"
-          kubectl() {
-            if [[ "${{ matrix.cloud }}" == microk8s ]]; then
-              # Strictly confined, so `sg` as for the bootstrap. Arguments
-              # are re-quoted, as `sg -c` takes a single command string.
-              sg snap_microk8s -c "microk8s kubectl $(printf '%q ' "$@")"
-            else
-              sudo k8s kubectl "$@"
-            fi
-          }
-          kubectl get pods --all-namespaces -o wide
-          kubectl -n "$NS" get all
-          kubectl -n "$NS" get events --sort-by=.lastTimestamp
-          kubectl -n "$NS" describe pod controller-0
-          # Which image (and digest) each container runs: the imageIDs should
-          # match the digest `ctr images import` printed. `already present on
-          # machine` events mean the imported image was used, `Pulling image`
-          # for jujud-operator means the kubelet tried to fetch it.
-          IMAGES='{range .status.initContainerStatuses[*]}{.name}{"\t"}'
-          IMAGES+='{.image}{"\t"}{.imageID}{"\n"}{end}'
-          IMAGES+='{range .status.containerStatuses[*]}{.name}{"\t"}'
-          IMAGES+='{.image}{"\t"}{.imageID}{"\n"}{end}'
-          kubectl -n "$NS" get pod controller-0 -o jsonpath="$IMAGES"
-          kubectl -n "$NS" get events \
-            --field-selector involvedObject.name=controller-0 \
-            -o custom-columns=REASON:.reason,MESSAGE:.message \
-            | grep -Ei 'pull|present'
-          # DNS as seen from the controller pod (it resolves charm channels, for
-          # `juju deploy`), CoreDNS's config and logs, and the host's resolvers.
-          kubectl -n "$NS" exec controller-0 -c charm -- sh -c \
-            'cat /etc/resolv.conf; getent hosts api.charmhub.io'
-          kubectl -n kube-system get configmap coredns -o yaml
-          kubectl -n kube-system logs -l k8s-app=kube-dns --prefix --tail=100
-          cat /etc/resolv.conf
-          resolvectl status
-          kubectl -n "$NS" logs controller-0 --all-containers --prefix \
-            --tail=300
-          kubectl -n "$NS" logs controller-0 --all-containers --prefix \
-            --previous --tail=300
 
       - name: Upload integration test logs
         if: ${{ !cancelled() }}

@@ -36,12 +36,7 @@ DEFAULTS: dict[str, jubilant.ConfigValue] = {
 
 @pytest.fixture
 def reset_config(controller: jubilant.Juju) -> Iterator[list[str]]:
-    """Collect option names to restore after the test, and wait for the charm to settle.
-
-    Options are set back to their hard-coded :data:`DEFAULTS` instead of being
-    reset with ``juju config --reset``, which doesn't fire config-changed on
-    Juju 4.x, so the charm would never pick up the restored value.
-    """
+    """Collect option names to restore to :data:`DEFAULTS` after the test, and wait to settle."""
     options: list[str] = []
     yield options
     if options:
