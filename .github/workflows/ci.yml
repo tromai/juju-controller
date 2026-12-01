@@ -771,6 +771,20 @@ jobs:
           sudo concierge prepare -v \
             -c ".github/concierge-${{ matrix.concierge }}.yaml"
 
+      - name: Let Canonical K8s pods reach the network
+        if: matrix.cloud == 'k8s'
+        # Docker on the runners sets the iptables FORWARD policy to DROP, so
+        # pod traffic leaving the host is dropped: CoreDNS can't resolve
+        # external names, and `juju deploy` fails with `lookup api.charmhub.io
+        # on <CoreDNS>:53: server misbehaving`. Concierge < 1.10 only reset the
+        # policy when LXD was enabled (canonical/concierge#288), which is why
+        # the cross-controller job worked. Kept explicit so the job doesn't
+        # depend on the concierge version. (MicroK8s's Calico adds its own
+        # FORWARD accept rules, so it isn't affected.)
+        run: |
+          sudo iptables -P FORWARD ACCEPT
+          sudo iptables -S FORWARD | head -1
+
       - name: Check Juju client matches the jujud-operator image
         # The image was built from the commit of the `juju` client snap seen
         # by the `controller-snap` job. If the channel moved since then, fail

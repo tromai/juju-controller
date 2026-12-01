@@ -110,8 +110,10 @@ def test_run_prometheus_multiple_units(
     _helpers.wait_app_active(juju, "p2")
 
     juju.remove_relation("p1", "controller")
-    # Check Juju controller is removed from Prometheus targets.
-    _helpers.wait_for_controller_target(juju, "p1", 0, present=False)
+    # Check Juju controller is removed from Prometheus targets. Not "p1/0" like
+    # upstream: which unit the scale-down above removed isn't specified (Juju
+    # 4.2 removes p1/0 and keeps p1/1), so check whichever unit is left.
+    _helpers.wait_for_controller_target(juju, "p1", None, present=False)
     # Check no errors in controller charm, and that p1 is still healthy.
     _helpers.wait_controller_active(controller)
     _helpers.wait_app_active(juju, "p1", timeout=_helpers.DEPLOY_TIMEOUT)

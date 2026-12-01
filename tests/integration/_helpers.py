@@ -97,7 +97,7 @@ def wait_app_active(juju: jubilant.Juju, app: str, *, timeout: float = SETTLE_TI
 def wait_for_controller_target(
     juju: jubilant.Juju,
     prom_app: str,
-    unit_index: int = 0,
+    unit_index: int | None = 0,
     *,
     present: bool = True,
     timeout: float = TARGET_TIMEOUT,
@@ -109,13 +109,25 @@ def wait_for_controller_target(
     is "up") and ``retry 'check_prometheus_no_target <app> <unit>' 30``
     (``present=False``: no controller target exists).
 
+    With ``unit_index=None``, every unit of *prom_app* in the status is checked
+    (and there must be at least one). Use it after scaling down: which unit
+    Juju removes isn't specified (Juju 4.2 removes ``<app>/0``, not the newest
+    unit), so a fixed index may name a unit that's gone.
+
     An unresolvable unit address or an unreachable Prometheus API never counts
     as success, so a down Prometheus can't pass the ``present=False`` check.
     """
 
     def ready(status: jubilant.Status) -> bool:
+        indexes = _unit_indexes(status, prom_app) if unit_index is None else [unit_index]
+        if not indexes:
+            logger.info("no %s units in status", prom_app)
+            return False
+        return all(unit_ready(status, i) for i in indexes)
+
+    def unit_ready(status: jubilant.Status, index: int) -> bool:
         try:
-            targets = get_controller_targets(status, prom_app, unit_index)
+            targets = get_controller_targets(status, prom_app, index)
         except PrometheusProbeError as e:
             logger.info("%s", e)
             return False
@@ -149,6 +161,13 @@ def wait_for_controller_target(
 
 class PrometheusProbeError(Exception):
     """Raised when the Prometheus targets API of a unit can't be queried."""
+
+
+def _unit_indexes(status: jubilant.Status, prom_app: str) -> list[int]:
+    """Return the indexes of *prom_app*'s units in *status*, in order."""
+    app_status = status.apps.get(prom_app)
+    units = app_status.units if app_status else {}
+    return sorted(int(name.rpartition("/")[-1]) for name in units)
 
 
 def get_controller_targets(
