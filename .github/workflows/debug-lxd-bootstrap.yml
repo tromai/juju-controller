@@ -1,0 +1,78 @@
+name: "Debug LXD bootstrap"
+# Throwaway: reproduces "machine agent not yet present" with diagnostics,
+# reusing the charm and jujud snap artifacts of run 46652655915.
+on:
+  push:
+    branches: [debug-lxd-bootstrap]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  bootstrap:
+    name: Bootstrap (${{ matrix.base }} \#${{ matrix.n }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [ubuntu@22.04]
+        n: [1, 2, 3, 4, 5]
+        include:
+          - {base: ubuntu@24.04, n: 1}
+          - {base: ubuntu@24.04, n: 2}
+          - {base: ubuntu@26.04, n: 1}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: charm
+          run-id: 46652655915
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: controller-snap
+          path: controller-snap
+          run-id: 46652655915
+          github-token: ${{ github.token }}
+      - run: sudo snap install --classic concierge
+      - run: sudo concierge prepare -v -c .github/concierge-lxd.yaml
+      - name: Bootstrap
+        id: bootstrap
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          mkdir -p diag
+          cp controller-snap/jujud_*.snap "$HOME/"
+          juju bootstrap localhost lxd --debug --keep-broken \
+            --bootstrap-base=${{ matrix.base }} \
+            --controller-charm-path="$(readlink -f juju-controller_${{ matrix.base }}-amd64.charm)" \
+            --controller-snap-path="$HOME/$(basename controller-snap/jujud_*.snap)" \
+            2>&1 | tee diag/bootstrap.log
+      - name: Diagnostics
+        if: always()
+        run: |
+          set +e
+          echo "bootstrap outcome: ${{ steps.bootstrap.outcome }}" | tee diag/outcome
+          juju status -m lxd:controller --format yaml > diag/status.yaml 2>&1
+          juju show-status-log -m lxd:controller controller/0 --days 1 > diag/status-log-unit.txt 2>&1
+          juju show-status-log -m lxd:controller 0 --type machine --days 1 > diag/status-log-machine.txt 2>&1
+          juju debug-log -m lxd:controller --replay --no-tail --level DEBUG > diag/debug-log.txt 2>&1
+          M=$(lxc list -c n --format csv | grep -- '-0$' | head -1)
+          echo "machine: $M"
+          if [ -n "$M" ]; then
+            lxc exec "$M" -- snap list > diag/m-snaps.txt 2>&1
+            lxc exec "$M" -- snap services > diag/m-services.txt 2>&1
+            lxc exec "$M" -- systemctl list-units --all 'jujud*' 'snap.jujud*' > diag/m-units.txt 2>&1
+            lxc exec "$M" -- journalctl --no-pager -o short-iso > diag/m-journal.txt 2>&1
+            lxc exec "$M" -- sh -c 'tar -C / -czf - var/log/juju var/snap/jujud/common/log var/log/cloud-init-output.log var/log/cloud-init.log 2>/dev/null' > diag/m-logs.tgz
+            lxc exec "$M" -- sh -c 'free -m; nproc; uptime; df -h /' > diag/m-resources.txt 2>&1
+          fi
+          free -m > diag/host-resources.txt; nproc >> diag/host-resources.txt; uptime >> diag/host-resources.txt
+          tail -5 diag/bootstrap.log; cat diag/status.yaml | head -60
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: diag-${{ matrix.base }}-${{ matrix.n }}
+          path: diag
