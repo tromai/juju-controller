@@ -1,0 +1,7 @@
+juju:
+  channel: 4.1/edge
+
+providers:
+  lxd:
+    enable: true
+    bootstrap: false
