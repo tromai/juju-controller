@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     # ruff and pyright target Python 3.10 (see pyproject.toml), so linting
     # once is enough.
-    container:
-      image: python:3.10
+    env:
+      UV_PYTHON: "3.10"
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -40,8 +40,8 @@ jobs:
     strategy:
       matrix:
         python: ["3.10", "3.12", "3.14"]
-    container:
-      image: python:${{ matrix.python }}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
     - name: Check out code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
