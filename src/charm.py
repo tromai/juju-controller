@@ -661,7 +661,11 @@ class JujuControllerCharm(CharmBase):
 
     def ca_cert(self) -> str:
         """Return the controller's CA certificate."""
-        return self._agent_conf("cacert")
+        ca_cert = self._agent_conf("cacert")
+        if not isinstance(ca_cert, str):
+            raise AgentConfException("agent.conf key 'cacert' missing or of the wrong type")
+
+        return ca_cert
 
     def _agent_conf(self, key: str) -> Any:
         """Read a value (by key) from the agent.conf file on disk."""

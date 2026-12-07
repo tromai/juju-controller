@@ -41,6 +41,17 @@ apiaddresses:
 cacert: fake
 """
 
+agent_conf_cacert_missing = """
+apiaddresses:
+- localhost:17070
+"""
+
+agent_conf_cacert_invalid_type = """
+apiaddresses:
+- localhost:17070
+cacert: 12345
+"""
+
 agent_conf_ipv4 = """
 apiaddresses:
 - "127.0.0.1:17070"
@@ -1647,6 +1658,29 @@ class TestCharm(unittest.TestCase):
                 "agent.conf key 'apiaddresses' missing"
             ),
         )
+
+    @patch("builtins.open", new_callable=mock_open, read_data=agent_conf_cacert_missing)
+    def test_ca_cert_missing_raises(self, _):
+        with self.assertRaisesRegex(AgentConfException, "'cacert' missing or of the wrong type"):
+            self.harness.charm.ca_cert()
+
+    @patch("builtins.open", new_callable=mock_open, read_data=agent_conf_cacert_invalid_type)
+    def test_ca_cert_invalid_type_raises(self, _):
+        with self.assertRaisesRegex(AgentConfException, "'cacert' missing or of the wrong type"):
+            self.harness.charm.ca_cert()
+
+    @patch("builtins.open", new_callable=mock_open, read_data=agent_conf)
+    def test_ca_cert_returns_value(self, _):
+        self.assertEqual(self.harness.charm.ca_cert(), "fake")
+
+    @patch("builtins.open", new_callable=mock_open, read_data=agent_conf_cacert_missing)
+    @patch("controlsocket.ControlSocketClient.add_metrics_user")
+    def test_ca_cert_missing_fails_metrics_relation_hook(self, *_):
+        harness = self.harness
+        harness.set_leader(True)
+
+        with self.assertRaisesRegex(AgentConfException, "'cacert' missing or of the wrong type"):
+            harness.add_relation("metrics-endpoint", "prometheus-k8s")
 
     @patch("builtins.open", new_callable=mock_open, read_data=agent_conf_ipv4)
     def test_apiaddresses_ipv4(self, _):
