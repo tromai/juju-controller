@@ -7,6 +7,7 @@ import logging
 import secrets
 import urllib.parse
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
@@ -660,9 +661,13 @@ class JujuControllerCharm(CharmBase):
 
     def ca_cert(self) -> str:
         """Return the controller's CA certificate."""
-        return self._agent_conf("cacert")
+        ca_cert = self._agent_conf("cacert")
+        if not isinstance(ca_cert, str):
+            raise AgentConfException("agent.conf key 'cacert' missing or of the wrong type")
 
-    def _agent_conf(self, key: str):
+        return ca_cert
+
+    def _agent_conf(self, key: str) -> Any:
         """Read a value (by key) from the agent.conf file on disk."""
         unit_name = self.unit.name.replace("/", "-")
         agent_conf_path = f"/var/lib/juju/agents/unit-{unit_name}/agent.conf"
@@ -733,10 +738,10 @@ class JujuControllerCharm(CharmBase):
         sample_ratio = float(self.config["workload-tracing-sample-ratio"])
         self._validate_open_telemetry_sample_ratio(sample_ratio)
         return (
-            self.config["workload-tracing-stack-traces"],
+            cast(bool, self.config["workload-tracing-stack-traces"]),
             sample_ratio,
-            self.config["workload-tracing-tail-sampling-threshold"],
-            self.config["workload-tracing-insecure-skip-verify"],
+            cast(str, self.config["workload-tracing-tail-sampling-threshold"]),
+            cast(bool, self.config["workload-tracing-insecure-skip-verify"]),
         )
 
     def _current_s3_config(self):
